@@ -4,6 +4,7 @@
 'use strict';
 
 // ---------- utilitare ----------
+var IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
 var $ = function(s, el){ return (el||document).querySelector(s); };
 var $$ = function(s, el){ return Array.prototype.slice.call((el||document).querySelectorAll(s)); };
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -170,13 +171,14 @@ function speakTTS(text, rate){
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // iPhone/iPad (și iPad care se prezintă ca Mac): Safari pornește microfonul doar în același pas cu atingerea butonului
 // și nu suportă bine ascultarea continuă sau repornirea automată.
-var IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
 // pe iPhone, un recunoscător nou la fiecare frază eșuează după prima folosire; îl refolosim pe același
 var IOS_REC=null;
 function newRec(){ if(!IOS) return new SR(); if(!IOS_REC) IOS_REC=new SR(); return IOS_REC; }
 // eliberează sesiunea audio a playerului, ca microfonul să o poată prelua
 function releaseAudio(){ stopAudio(); try{ PLAYER.removeAttribute('src'); PLAYER.load(); }catch(e){} }
-function micOn(){ return !!SR && S.settings.mic; }
+// pe iPhone recunoașterea vocală e nesigură: acolo folosim Oglinda (înregistrare + comparare)
+function micOn(){ return !!SR && S.settings.mic && !IOS; }
+function oglOn(){ return !!(window.Oglinda && navigator.mediaDevices && window.MediaRecorder); }
 // De ce e mai complicat decât pare:
 // - în modul simplu (continuous=false) browserul se oprește la prima pauză; cine caută cuvintele pierde fraza.
 //   Ascultăm continuu și decidem noi când s-a terminat: 2 s de liniște după ultima vorbă, apăsare pe buton sau 20 s.
@@ -316,8 +318,9 @@ function micBlock(host, target, cb, opts){
   opts=opts||{};
   var shownAt=Date.now();
   if(!micOn()){
-    host.innerHTML='<div class="stack"><p class="muted small center">Spune fraza cu voce tare, apoi verifică.</p><button class="btn brand block" data-x="show">'+ICON.eye+' '+(opts.showLabel||'Arată răspunsul')+'</button></div>';
-    $('[data-x=show]',host).onclick=function(){ cb({score:null, think:(Date.now()-shownAt)/1000}); };
+    host.innerHTML='<div class="stack">'+(oglOn()?'<div data-x="og"></div>':'<p class="muted small center">Spune fraza cu voce tare, apoi verifică.</p>')+'<button class="btn brand block" data-x="show">'+ICON.eye+' '+(opts.showLabel||'Arată răspunsul')+'</button></div>';
+    if(oglOn()) window.Oglinda.mount($('[data-x=og]',host), target, {noModel:!opts.model, hint: opts.model?'Ascultă modelul, apoi atinge cercul și spune la fel.':'Spune fraza, apoi atinge Arată răspunsul.'});
+    $('[data-x=show]',host).onclick=function(){ var t=(Date.now()-shownAt)/1000; this.style.display='none'; cb({score:null, think:t}); };
     return;
   }
   host.innerHTML='<div class="mic-wrap"><button class="mic" aria-label="Vorbește">'+ICON.mic+'</button><div class="live">'+esc(opts.hint||'Apasă și vorbește')+'</div>'+
@@ -337,6 +340,9 @@ function micBlock(host, target, cb, opts){
   };
   $('[data-x=skip]',host).onclick=function(){ stopRec(); cb({score:0, skipped:true, think:(Date.now()-shownAt)/1000}); };
 }
+
+// Oglinda sub un cuvânt de pronunție
+function bindOgl(host){ $$('[data-og]',host).forEach(function(b){ b.onclick=function(){ var slot=$('#'+b.dataset.slot); window.Oglinda.mount(slot, b.dataset.og, {hint:'Ascultă perechea, apoi spune-o la fel.'}); }; }); }
 
 // ---------- navigare ----------
 var VIEW='azi';
@@ -365,7 +371,7 @@ VIEWS.azi=function(){
       '<button class="btn primary block" id="start">'+ICON.mic+' '+(d?'Încă o sesiune':'Începe sesiunea')+'</button>'+
     '</div>'+
     '<div class="card flat stack"><h3>Ce faci azi</h3>'+plan.map(function(p){ return '<div class="list-item"><span class="num tag">'+p[0]+'</span><div class="grow"><b>'+p[1]+'</b><div class="muted small">'+p[2]+'</div></div></div>'; }).join('')+'</div>'+
-    (micOn()?'':'<div class="card flat note">'+(SR?'Microfonul e oprit din setări. Exersezi cu voce tare și te notezi singur.':'Browserul ăsta nu are recunoaștere vocală. Pentru verificare automată deschide aplicația în Chrome (Android, PC) sau Safari (iPhone). Restul funcționează normal.')+'</div>')+
+    (micOn()?'':'<div class="card flat note">'+(IOS&&oglOn()?'Pe iPhone folosești Oglinda: te înregistrezi, te asculți lângă vocea nativă și te notezi singur. Recunoașterea vocală din Safari e prea nesigură ca să te noteze corect.':SR?'Microfonul e oprit din setări. Exersezi cu voce tare și te notezi singur.':'Browserul ăsta nu are recunoaștere vocală. Pentru verificare automată deschide aplicația în Chrome (Android, PC) sau Safari (iPhone). Restul funcționează normal.')+'</div>')+
     '<div class="stats"><div class="stat"><b>'+due+'</b><span>de repetat</span></div><div class="stat"><b>'+Object.keys(S.cards).length+'</b><span>fraze învățate</span></div><div class="stat"><b>'+streak()+'</b><span>zile la rând</span></div></div>'+
   '</div>';
   $('#start').onclick=startSession;
@@ -461,6 +467,7 @@ STEP.warm=function(st, el, tok){
     '<button class="btn block" id="nx">Mai departe '+ICON.next+'</button>';
   bindPlay(el, line.en, line.who);
   speak(line.en, .8, line.who).then(function(){ if(alive(tok)) return new Promise(function(r){ setTimeout(r,500); }); }).then(function(){ if(alive(tok)) speak(line.en, 1, line.who); });
+  if(!micOn() && oglOn()) window.Oglinda.mount($('#m'), line.en, {who:line.who});
   if(micOn()) micBlock($('#m'), line.en, function(o){ if(o.skipped) return nextItem(); $('#m').innerHTML='<div class="stack">'+scoreHTML(o.score)+diffHTML(o.r)+'</div>'; SESS.scores.push(o.score); }, {hint:'Repetă după vorbitor', skipLabel:'Sari peste'});
   $('#nx').onclick=nextItem;
 };
@@ -542,7 +549,7 @@ STEP.pron=function(st, el, tok){
   var p=st.items[SESS.ii];
   var words=p.words.slice(0,3);
   el.innerHTML='<div class="card stack"><div class="eyebrow">Sunetul</div><h2>'+esc(p.sound)+'</h2><p>'+esc(p.tip_ro)+'</p></div>'+
-    '<div class="card stack" id="pw">'+words.map(function(w,i){ return '<div class="list-item"><div class="grow"><b style="font-size:19px">'+esc(w)+'</b><div class="muted small" id="ph'+i+'"></div></div><button class="icon-btn" data-say="'+esc(w.replace(/\//g,','))+'">'+ICON.play+'</button>'+(micOn()?'<button class="icon-btn" data-rec="'+i+'">'+ICON.mic+'</button>':'')+'</div>'; }).join('')+
+    '<div class="card stack" id="pw">'+words.map(function(w,i){ return '<div class="list-item"><div class="grow"><b style="font-size:19px">'+esc(w)+'</b><div class="muted small" id="ph'+i+'"></div></div><button class="icon-btn" data-say="'+esc(w.replace(/\//g,','))+'">'+ICON.play+'</button>'+(micOn()?'<button class="icon-btn" data-rec="'+i+'">'+ICON.mic+'</button>':oglOn()?'<button class="icon-btn" data-og="'+esc(w.replace(/\//g,','))+'" data-slot="ph'+i+'">'+ICON.mic+'</button>':'')+'</div>'; }).join('')+
     '<p class="muted small">Ascultă perechea, apoi spune-o tu. Recunoașterea vocală ghicește cuvinte, deci ia rezultatul ca pe un indiciu. Reperul e vocea din aplicație.</p></div>'+
     '<button class="btn primary block" id="nx">Mai departe '+ICON.next+'</button>';
   $$('[data-say]',el).forEach(function(b){ b.onclick=function(){ speak(b.dataset.say, .8); }; });
@@ -550,6 +557,7 @@ STEP.pron=function(st, el, tok){
     var i=+b.dataset.rec, out=$('#ph'+i); b.style.background='var(--bad-soft)'; out.textContent='Te ascult...';
     listenOnce(function(t){ out.textContent=t; }).then(function(o){ b.style.background=''; var r=bestCompare(words[i].replace(/\//g,' '), o.alts); out.innerHTML= o.alts.length ? 'Am auzit: <b>'+esc(r.text)+'</b>' : 'Nu am auzit nimic.'; });
   }; });
+  bindOgl(el);
   speak(words[0].replace(/\//g,','), .8);
   $('#nx').onclick=nextItem;
 };
@@ -713,7 +721,8 @@ VIEWS.carduri=function(){
 VIEWS.pronuntie=function(){
   var v=$('#view'), P=window.PRONUNTIE||[];
   v.innerHTML='<div class="stack fade"><h1>Pronunție</h1><p class="muted">Sunetele la care greșesc cel mai des vorbitorii de română. Ascultă perechea lent, apoi spune-o tu. Recunoașterea vocală e doar un indiciu; reperul e vocea din aplicație.</p>'+
-    P.map(function(p,pi){ return '<div class="card flat stack"><h3>'+esc(p.sound)+'</h3><p class="small">'+esc(p.tip_ro)+'</p>'+p.words.map(function(w,wi){ var id='p'+pi+'_'+wi; return '<div class="list-item"><div class="grow"><b>'+esc(w)+'</b><div class="muted small" id="'+id+'"></div></div><button class="icon-btn" data-say="'+esc(w.replace(/\//g,','))+'">'+ICON.play+'</button>'+(micOn()?'<button class="icon-btn" data-rec="'+id+'" data-w="'+esc(w)+'">'+ICON.mic+'</button>':'')+'</div>'; }).join('')+'</div>'; }).join('')+'</div>';
+    P.map(function(p,pi){ return '<div class="card flat stack"><h3>'+esc(p.sound)+'</h3><p class="small">'+esc(p.tip_ro)+'</p>'+p.words.map(function(w,wi){ var id='p'+pi+'_'+wi; return '<div class="list-item"><div class="grow"><b>'+esc(w)+'</b><div class="muted small" id="'+id+'"></div></div><button class="icon-btn" data-say="'+esc(w.replace(/\//g,','))+'">'+ICON.play+'</button>'+(micOn()?'<button class="icon-btn" data-rec="'+id+'" data-w="'+esc(w)+'">'+ICON.mic+'</button>':oglOn()?'<button class="icon-btn" data-og="'+esc(w.replace(/\//g,','))+'" data-slot="'+id+'">'+ICON.mic+'</button>':'')+'</div>'; }).join('')+'</div>'; }).join('')+'</div>';
+  bindOgl(v);
   $$('[data-say]').forEach(function(b){ b.onclick=function(){ speak(b.dataset.say,.8); }; });
   $$('[data-rec]').forEach(function(b){ b.onclick=function(){ var out=$('#'+b.dataset.rec); out.textContent='Te ascult...'; b.style.background='var(--bad-soft)';
     listenOnce(function(t){ out.textContent=t; }).then(function(o){ b.style.background=''; out.innerHTML=o.alts.length?'Am auzit: <b>'+esc(o.alts[0])+'</b>':'Nu am auzit nimic.'; }); }; });
@@ -749,7 +758,7 @@ VIEWS.progres=function(){
       '<label class="small"><b>Viteza vocii</b><select id="rt"><option value="0.85">Mai lent</option><option value="1">Normal</option><option value="1.1">Mai rapid</option></select></label>'+
       '<label class="small"><b>Fraze noi pe zi</b><select id="np"><option value="3">3 (zile aglomerate)</option><option value="5">5 (recomandat)</option><option value="7">7 (intensiv)</option></select></label>'+
       '<label class="small"><b>Temă</b><select id="th"><option value="auto">Automat</option><option value="light">Luminoasă</option><option value="dark">Întunecată</option></select></label>'+
-      '<label class="opt"><input type="checkbox" id="mc" '+(S.settings.mic?'checked':'')+(SR?'':' disabled')+'> Verificare cu microfonul'+(SR?'':' (nu e disponibilă în acest browser)')+'</label>'+
+      '<label class="opt"><input type="checkbox" id="mc" '+(S.settings.mic?'checked':'')+(SR&&!IOS?'':' disabled')+'> Verificare automată cu microfonul'+(IOS?' (pe iPhone folosești Oglinda)':SR?'':' (nu e disponibilă în acest browser)')+'</label>'+
       '<div><b class="small">Domenii active</b>'+TOPIC_ORDER.map(function(k){ return '<label class="opt"><input type="checkbox" data-tp="'+k+'" '+(S.settings.topics[k]!==false?'checked':'')+'> '+TOPIC_NAME[k]+'</label>'; }).join('')+'</div>'+
       '<button class="btn ghost sm" id="test">'+ICON.play+' Testează vocea</button>'+
       '<details><summary class="small">Resetare</summary><p class="small muted" style="margin:8px 0">Șterge tot progresul de pe acest dispozitiv.</p><button class="btn sm" id="rst" style="color:var(--bad)">Șterge progresul</button></details>'+
@@ -760,7 +769,7 @@ VIEWS.progres=function(){
   $('#rt').onchange=function(e){ S.settings.rate=parseFloat(e.target.value); save(); };
   $('#np').onchange=function(e){ S.settings.newPerDay=parseInt(e.target.value,10); save(); };
   $('#th').onchange=function(e){ S.settings.theme=e.target.value; save(); applyTheme(); };
-  $('#nat').onchange=function(e){ S.settings.natural=e.target.checked; save(); speak('Could you say that again, please?'); };
+  $('#nat').onchange=function(e){ S.settings.natural=e.target.checked; save(); if(window.AU) window.AU.opts.natural=S.settings.natural; speak('Could you say that again, please?'); };
   $('#mc').onchange=function(e){ S.settings.mic=e.target.checked; save(); };
   $$('[data-tp]').forEach(function(b){ b.onchange=function(){ S.settings.topics[b.dataset.tp]=b.checked; save(); }; });
   $('#test').onclick=function(){ speak('Could you say that again, please?'); };
@@ -787,6 +796,18 @@ function importData(text){
 }
 
 // ---------- pornire ----------
+// versiune nouă pe site: se reîncarcă singură (Safari ține altfel fișierele vechi până la 10 minute)
+function checkUpdate(){
+  fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+    if(!j || !j.v || !window.BUILD || j.v===window.BUILD || $('#upd')) return;
+    if(!SESS){ location.replace(location.pathname+'?v='+j.v); return; }
+    var b=document.createElement('button'); b.id='upd'; b.className='upd'; b.textContent='Versiune nouă. Atinge ca să actualizezi.'; b.onclick=function(){ location.replace(location.pathname+'?v='+j.v); }; document.body.appendChild(b);
+  }).catch(function(){});
+}
+document.addEventListener('visibilitychange', function(){ if(!document.hidden) checkUpdate(); });
+setTimeout(checkUpdate, 1500);
+if(window.AU) window.AU.opts.natural=S.settings.natural!==false;
+
 buildCourse(); applyTheme(); updateChips(); go('azi');
 window.__vorbeste={listenOnce:listenOnce, joinFinals:joinFinals, compare:compare, norm:norm, S:function(){return S;}, units:function(){return UNITS;},
   // pentru modulele încărcate după app.js (verbe.js)

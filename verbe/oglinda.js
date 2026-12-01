@@ -4,10 +4,11 @@
 (function(){
 'use strict';
 var IOS=/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-var BASE='../audio/';
+var BASE=window.OGL_BASE||'../audio/';
+function fnv(s){ var b=new TextEncoder().encode(s), h=0x811c9dc5; for(var i=0;i<b.length;i++){ h^=b[i]; h=Math.imul(h,0x01000193)>>>0; } return ('0000000'+h.toString(16)).slice(-8); }
 var opts={natural:true, rate:1};
 var PLAYER=new Audio(); PLAYER.preload='auto';
-function key(text, who){ return window.VE.fnv((who==='B'?'bm_george':'bf_emma')+'|'+String(text).trim()); }
+function key(text, who){ return fnv((who==='B'?'bm_george':'bf_emma')+'|'+String(text).trim()); }
 function hasFile(text, who){ return opts.natural && !!(window.AUDIO_INDEX||{})[key(text,who)]; }
 function stop(){ try{ PLAYER.pause(); }catch(e){} try{ speechSynthesis.cancel(); }catch(e){} if(USERP){ try{ USERP.pause(); }catch(e){} } }
 var VOICES=[]; function lv(){ try{ VOICES=speechSynthesis.getVoices().filter(function(v){ return /^en/i.test(v.lang); }); }catch(e){} }
@@ -100,7 +101,8 @@ function mount(host, text, o){
     '<div class="ogl-meter"><i></i></div><canvas class="ogl-wave"></canvas><div class="ogl-res"></div></div>';
   var $=function(s){ return host.querySelector(s); }, hint=$('.ogl-hint'), meter=$('.ogl-meter i'), canvas=$('.ogl-wave'), res=$('.ogl-res'), recB=$('[data-a=rec]'), meB=$('[data-a=me]');
   var state={busy:false, url:null, menv:null};
-  modelEnv(text, who).then(function(m){ state.menv=m; if(m && !state.uenv){ draw(canvas, m, null); canvas.classList.add('on'); } });
+  if(o.noModel){ host.querySelector('[data-a=model]').style.display='none'; }
+  (o.noModel?Promise.resolve(null):modelEnv(text, who)).then(function(m){ state.menv=m; if(m && !state.uenv){ draw(canvas, m, null); canvas.classList.add('on'); } });
   $('[data-a=model]').onclick=function(){ speak(text, 1, who); };
   meB.onclick=function(){ if(state.url) playUser(state.url); };
   if(!supported){ recB.disabled=true; return; }
@@ -133,7 +135,7 @@ function mount(host, text, o){
           if(msg){ hint.textContent=msg; return; }
           var blob=new Blob(chunks,{type:rec.mimeType||mime||'audio/webm'});
           if(state.url) URL.revokeObjectURL(state.url); state.url=URL.createObjectURL(blob); meB.disabled=false;
-          hint.textContent='Gata. Compară-te cu modelul.';
+          hint.textContent=o.noModel?'Gata. Te poți asculta cu butonul Tu.':'Gata. Compară-te cu modelul.';
           blob.arrayBuffer().then(decode).then(envelope).then(function(u){
             state.uenv=u; canvas.classList.add('on'); draw(canvas, state.menv, u);
             if(state.menv && u.env.length>3){
@@ -143,7 +145,7 @@ function mount(host, text, o){
               res.querySelector('[data-a=both]').onclick=function(){ speak(text,1,who).then(function(){ setTimeout(function(){ playUser(state.url); }, 250); }); };
               if(o.onResult) o.onResult(score);
             } else {
-              res.innerHTML='<p class="small">Ascultă-te și compară cu modelul. Notează-te singur.</p>';
+              res.innerHTML='<p class="small">'+(o.noModel?'Te-ai înregistrat ('+u.dur.toFixed(1).replace('.',',')+' s). Verifică răspunsul, apoi ascultă-te din nou.':'Ascultă-te și compară cu modelul. Notează-te singur.')+'</p>';
               if(o.onResult) o.onResult(null);
             }
           }).catch(function(){ res.innerHTML='<p class="small">Ascultă-te și compară cu modelul.</p>'; if(o.onResult) o.onResult(null); });
