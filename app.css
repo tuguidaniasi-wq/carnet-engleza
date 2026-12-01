@@ -283,3 +283,5 @@ details summary{cursor:pointer;font-weight:700}
 .verb-teaser .vt-t{flex:1;font-weight:700}
 .verb-teaser svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2}
 .w-same{font-size:15px;color:var(--muted);font-family:Manrope,sans-serif}
+.tabbar a.tablink{flex:1;max-width:120px;padding:6px 2px;border-radius:12px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;font-weight:600;color:var(--muted);text-decoration:none}
+.tabbar a.tablink svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}

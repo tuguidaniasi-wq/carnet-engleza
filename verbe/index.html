@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14322f">
+<title>Verbe în engleză</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css?v=527bcde86d">
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <div class="brand">
+      <span class="logo v" aria-hidden="true">V→</span>
+      <div><div class="brand-name">Verbe</div><div class="brand-sub">603 verbe, de la azi la deja</div></div>
+    </div>
+    <div class="chips"><span class="chip" id="chip-streak">0 zile</span></div>
+  </header>
+  <main id="view" aria-live="polite"></main>
+  <nav class="tabbar" aria-label="Navigare">
+    <button data-view="azi" class="active"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg><span>Azi</span></button>
+    <button data-view="harta"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="6" height="9" rx="2"/><rect x="9" y="7" width="6" height="9" rx="2"/><rect x="16" y="7" width="6" height="9" rx="2"/></svg><span>Hartă</span></button>
+    <button data-view="timpuri"><svg viewBox="0 0 24 24"><path d="M3 16h18M6 13v6M12 13v6M18 13v6M12 4v5"/><circle cx="12" cy="7" r="3"/></svg><span>Timpuri</span></button>
+    <button data-view="dialog"><svg viewBox="0 0 24 24"><path d="M4 5h11v8H8l-4 3V5zM15 9h5v8l-3-2h-6v-2"/></svg><span>Dialoguri</span></button>
+    <button data-view="progres"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Progres</span></button>
+  </nav>
+</div>
+<div id="toast" class="toast" role="status"></div>
+<script src="version.js?v=527bcde86d"></script>
+<script src="data/neregulate.js?v=527bcde86d"></script>
+<script src="data/regulate.js?v=527bcde86d"></script>
+<script src="data/dialoguri.js?v=527bcde86d"></script>
+<script src="data/timpuri.js?v=527bcde86d"></script>
+<script src="../data/audio-index.js?v=527bcde86d"></script>
+<script src="engine.js?v=527bcde86d"></script>
+<script src="oglinda.js?v=527bcde86d"></script>
+<script src="app.js?v=527bcde86d"></script>
+</body>
+</html>
