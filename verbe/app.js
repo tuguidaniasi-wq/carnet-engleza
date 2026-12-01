@@ -65,8 +65,8 @@ function train(v, o){
     var inner;
     if(o.input && o.input.indexOf(i)>=0) inner='<input class="w-in" data-i="'+i+'" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="'+FORMS[i].t+'">';
     else if(o.hide && o.hide.indexOf(i)>=0) inner='<button class="w-q" data-rev="'+i+'">?</button>';
-    else inner=VE.alts(form).map(function(a){ return hl(a, i===0?VE.first(v.f[1]):base); }).join('<i>/</i>');
-    return wagon(i, inner, form.length>8?'long':'');
+    else { var al=VE.alts(form); inner=hl(al[0], i===0?VE.first(v.f[1]):base)+(al.length>1?'<small class="alt2">/ '+esc(al.slice(1).join(' / '))+'</small>':''); }
+    return wagon(i, inner, VE.first(form).length>7?'long':'');
   }).join('<span class="coupler"></span>')+'</div>';
 }
 function fst(g){ return 'style="--fc:'+g.color+'"'; }
