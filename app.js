@@ -166,47 +166,125 @@ function speakTTS(text, rate){
 // ---------- voce: recunoaștere ----------
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 function micOn(){ return !!SR && S.settings.mic; }
-var activeRec=null;
-function stopRec(){ if(activeRec){ try{ activeRec.stop(); }catch(e){} } }
-// ascultă o frază scurtă; onInterim(text) pentru afișare live
-function listenOnce(onInterim){
+// De ce e mai complicat decât pare:
+// - în modul simplu (continuous=false) browserul se oprește la prima pauză; cine caută cuvintele pierde fraza.
+//   Ascultăm continuu și decidem noi când s-a terminat: 2 s de liniște după ultima vorbă, apăsare pe buton sau 20 s.
+// - pe Android recunoașterea se oprește singură des; o repornim până la final.
+// - pe Android rezultatele finale se pot repeta cumulativ ("hello", "hello my name"); le unim fără dubluri.
+// - pornirea microfonului cât încă se aude vocea aplicației sau înainte ca sesiunea veche să se închidă eșuează.
+var activeRec=null, listenCtl=null;
+function abortRec(){
+  listenCtl=null;
   return new Promise(function(res){
-    if(!SR) return res({alts:[], err:'nesuportat'});
-    var r=new SR(); activeRec=r;
-    r.lang=S.settings.accent; r.interimResults=true; r.maxAlternatives=4; r.continuous=false;
-    var alts=[], interim='', err='';
-    r.onresult=function(e){
-      interim='';
-      for(var i=e.resultIndex;i<e.results.length;i++){
-        var res_=e.results[i];
-        if(res_.isFinal){ for(var k=0;k<res_.length;k++) alts.push(res_[k].transcript); }
-        else interim+=res_[0].transcript;
+    var r=activeRec; activeRec=null; if(!r) return res();
+    var t=setTimeout(res, 500);
+    r.onresult=null; r.onerror=null; r.onend=function(){ clearTimeout(t); res(); };
+    try{ r.abort(); }catch(e){ clearTimeout(t); res(); }
+  });
+}
+function stopRec(){ abortRec(); }
+function joinFinals(list){
+  var acc='';
+  list.forEach(function(t){
+    t=String(t||'').trim(); if(!t) return;
+    var a=acc.toLowerCase(), b=t.toLowerCase();
+    if(a && b.indexOf(a)===0) acc=t;          // rezultat cumulativ (Android)
+    else if(a.indexOf(b)>=0) return;          // repetare
+    else acc=(acc+' '+t).trim();
+  });
+  return acc;
+}
+function recError(err){
+  return ({
+    'no-speech':'Nu te-am auzit. Apasă și începe să vorbești după ce scrie Vorbește acum.',
+    'audio-capture':'Microfonul nu funcționează sau e folosit de altă aplicație (apel, WhatsApp, înregistrare).',
+    'not-allowed':'Browserul nu are voie la microfon. Apasă pe lacătul de lângă adresă > Permisiuni > Microfon > Permite.',
+    'service-not-allowed':'Browserul nu are voie la microfon. Apasă pe lacătul de lângă adresă > Permisiuni > Microfon > Permite.',
+    'network':'Recunoașterea vocală are nevoie de internet. Verifică conexiunea.',
+    'language-not-supported':'Limba engleză nu e instalată pentru recunoaștere. Încearcă accentul American din setări.'
+  })[err] || 'Nu am auzit nimic. Mai încearcă.';
+}
+// ascultă o frază; onInterim(text) pentru afișare live, onReady() când microfonul chiar ascultă
+function listenOnce(onInterim, opts){
+  opts=opts||{};
+  var SILENCE=opts.silence||2000, MAX=opts.max||20000, START_WAIT=opts.startWait||9000;
+  return abortRec().then(function(){ stopAudio(); return new Promise(function(r){ setTimeout(r, 250); }); }).then(function(){
+    return new Promise(function(res){
+      if(!SR) return res({alts:[], err:'nesuportat'});
+      var finals=[], interim='', lastAlts=[], err='', finished=false, resolved=false, heard=false, ready=false;
+      var t0=Date.now(), rec=null, restarts=0, silenceT=null, maxT=null, startT=null;
+      function text(){ return joinFinals(finals.concat(interim?[interim]:[])); }
+      function done(){
+        if(resolved) return; resolved=true; activeRec=null;
+        if(interim){ finals.push(interim); interim=''; }
+        var main=text(), alts=main?[main]:[];
+        lastAlts.forEach(function(a){ var full=joinFinals(finals.slice(0,-1).concat([a])); if(full && alts.indexOf(full)<0) alts.push(full); });
+        res({alts:alts, err:alts.length?'':(err||'no-speech')});
       }
-      if(onInterim) onInterim(interim || alts[0] || '');
-    };
-    r.onerror=function(e){ err=e.error||'eroare'; };
-    r.onend=function(){ activeRec=null; if(!alts.length && interim) alts.push(interim); res({alts:alts, err:err}); };
-    try{ r.start(); }catch(e){ activeRec=null; res({alts:[], err:'start'}); }
+      function finish(){
+        if(finished) return; finished=true; listenCtl=null;
+        clearTimeout(silenceT); clearTimeout(maxT); clearTimeout(startT);
+        try{ rec && rec.stop(); }catch(e){}
+        setTimeout(done, 1200);               // dacă onend nu mai vine
+      }
+      function heardSomething(){ heard=true; clearTimeout(startT); clearTimeout(silenceT); silenceT=setTimeout(finish, SILENCE); }
+      maxT=setTimeout(finish, MAX);
+      startT=setTimeout(function(){ if(!heard){ err=err||'no-speech'; finish(); } }, START_WAIT);
+      function start(){
+        var r=new SR(); rec=r; activeRec=r;
+        r.lang=S.settings.accent; r.interimResults=true; r.continuous=true; r.maxAlternatives=3;
+        var base=finals.slice();
+        r.onstart=function(){ if(!ready){ ready=true; if(opts.onReady) opts.onReady(); } };
+        r.onspeechstart=function(){ heardSomething(); };
+        r.onresult=function(e){
+          var f=[], it='';
+          for(var i=0;i<e.results.length;i++){
+            var x=e.results[i];
+            if(x.isFinal){ f.push(x[0].transcript); lastAlts=[]; for(var k=1;k<x.length;k++) lastAlts.push(x[k].transcript); }
+            else it+=x[0].transcript;
+          }
+          finals=base.concat(f); interim=it;
+          if(onInterim) onInterim(text());
+          heardSomething();
+        };
+        r.onerror=function(e){
+          err=e.error||'eroare';
+          if(err==='not-allowed'||err==='service-not-allowed'||err==='audio-capture'||err==='network'||err==='language-not-supported') finish();
+        };
+        r.onend=function(){
+          if(rec!==r) return;
+          if(interim){ finals.push(interim); interim=''; }
+          if(finished){ done(); return; }
+          // s-a oprit singur (frecvent pe Android): repornim dacă mai e timp
+          if(restarts<8 && Date.now()-t0 < MAX-600){ restarts++; setTimeout(function(){ if(!finished){ try{ start(); }catch(x){ finish(); } } }, 120); }
+          else finish();
+        };
+        try{ r.start(); }catch(x){ err='start'; finish(); }
+      }
+      listenCtl={finish:finish};
+      start();
+    });
   });
 }
 // ascultare continuă pentru vorbire liberă; repornește singură până la stop()
 function listenLong(onText){
   var finals='', interim='', stopped=false, r=null;
+  abortRec(); stopAudio();
   function start(){
     if(stopped || !SR) return;
     r=new SR(); activeRec=r; r.lang=S.settings.accent; r.interimResults=true; r.continuous=true;
     var base=finals;
     r.onresult=function(e){
-      var f='', it='';
-      for(var i=0;i<e.results.length;i++){ if(e.results[i].isFinal) f+=' '+e.results[i][0].transcript; else it+=' '+e.results[i][0].transcript; }
-      finals=(base+' '+f).trim(); interim=it;
+      var f=[], it='';
+      for(var i=0;i<e.results.length;i++){ if(e.results[i].isFinal) f.push(e.results[i][0].transcript); else it+=' '+e.results[i][0].transcript; }
+      finals=joinFinals([base].concat(f)); interim=it.trim();
       onText((finals+' '+interim).trim());
     };
     r.onerror=function(e){ if(e.error==='not-allowed'||e.error==='service-not-allowed'){ stopped=true; toast('Microfonul nu are permisiune.'); } };
     r.onend=function(){ if(interim){ finals=(finals+' '+interim).trim(); interim=''; } if(!stopped) setTimeout(start, 120); };
     try{ r.start(); }catch(e){}
   }
-  start();
+  setTimeout(start, 300);
   return { stop:function(){ stopped=true; try{ r && r.stop(); }catch(e){} return (finals+' '+interim).trim(); } };
 }
 
@@ -224,13 +302,13 @@ function micBlock(host, target, cb, opts){
     '<button class="btn ghost sm" data-x="skip">'+(opts.skipLabel||'Nu știu, arată-mi')+'</button></div>';
   var btn=$('.mic',host), live=$('.live',host), busy=false;
   btn.onclick=function(){
-    if(busy){ stopRec(); return; }
+    if(busy){ if(listenCtl) listenCtl.finish(); return; }   // a doua apăsare = am terminat de vorbit
     var think=(Date.now()-shownAt)/1000;
-    busy=true; btn.classList.add('listening'); live.textContent='Te ascult...';
-    listenOnce(function(t){ live.textContent=t; }).then(function(o){
+    busy=true; btn.classList.add('listening'); live.textContent='Pornesc microfonul...';
+    listenOnce(function(t){ live.textContent=t; }, {onReady:function(){ live.textContent='Vorbește acum. Apasă din nou când ai terminat.'; }}).then(function(o){
       busy=false; btn.classList.remove('listening');
-      if(o.err==='not-allowed'||o.err==='service-not-allowed'){ live.textContent='Permite accesul la microfon din browser.'; return; }
-      if(!o.alts.length){ live.textContent='Nu am auzit nimic. Mai încearcă.'; return; }
+      if(!host.isConnected) return;
+      if(!o.alts.length){ live.textContent=recError(o.err); return; }
       var r=bestCompare(target, o.alts);
       cb({score:r.score, r:r, alts:o.alts, think:think});
     });
@@ -685,5 +763,5 @@ function importData(text){
 
 // ---------- pornire ----------
 buildCourse(); applyTheme(); updateChips(); go('azi');
-window.__vorbeste={compare:compare, norm:norm, S:function(){return S;}, units:function(){return UNITS;}};
+window.__vorbeste={listenOnce:listenOnce, joinFinals:joinFinals, compare:compare, norm:norm, S:function(){return S;}, units:function(){return UNITS;}};
 })();
