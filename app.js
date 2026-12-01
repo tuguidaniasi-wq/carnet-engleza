@@ -171,6 +171,11 @@ var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // iPhone/iPad (și iPad care se prezintă ca Mac): Safari pornește microfonul doar în același pas cu atingerea butonului
 // și nu suportă bine ascultarea continuă sau repornirea automată.
 var IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+// pe iPhone, un recunoscător nou la fiecare frază eșuează după prima folosire; îl refolosim pe același
+var IOS_REC=null;
+function newRec(){ if(!IOS) return new SR(); if(!IOS_REC) IOS_REC=new SR(); return IOS_REC; }
+// eliberează sesiunea audio a playerului, ca microfonul să o poată prelua
+function releaseAudio(){ stopAudio(); try{ PLAYER.removeAttribute('src'); PLAYER.load(); }catch(e){} }
 function micOn(){ return !!SR && S.settings.mic; }
 // De ce e mai complicat decât pare:
 // - în modul simplu (continuous=false) browserul se oprește la prima pauză; cine caută cuvintele pierde fraza.
@@ -208,14 +213,15 @@ function recError(err){
     'service-not-allowed': IOS ? (navigator.standalone ? 'Pe iPhone, microfonul nu merge din aplicația pusă pe ecranul principal. Deschide adresa direct în Safari.' : 'Pe iPhone pornește Dictarea: Configurări > General > Tastatură > Activează dictarea. Apoi reîncarcă pagina.') : 'Browserul nu are voie la microfon. Apasă pe lacătul de lângă adresă > Permisiuni > Microfon > Permite.',
     'network':'Recunoașterea vocală are nevoie de internet. Verifică conexiunea.',
     'language-not-supported':'Limba engleză nu e instalată pentru recunoaștere. Încearcă accentul American din setări.'
-  })[err] || 'Nu am auzit nimic. Mai încearcă.';
+    ,'aborted':'Microfonul s-a oprit înainte să te audă. Atinge din nou butonul.'
+  })[err] || ('Microfonul nu a pornit. Atinge din nou butonul.'+(err?' (cod: '+err+')':''));
 }
 // ascultă o frază; onInterim(text) pentru afișare live, onReady() când microfonul chiar ascultă
 function listenOnce(onInterim, opts){
   opts=opts||{};
   var SILENCE=opts.silence||2000, MAX=opts.max||20000, START_WAIT=opts.startWait||9000;
   // pe iPhone pornim imediat, în același pas cu atingerea; altfel Safari ignoră pornirea
-  if(IOS){ var old=activeRec; activeRec=null; listenCtl=null; if(old){ try{ old.onend=null; old.onresult=null; old.onerror=null; old.abort(); }catch(e){} } stopAudio(); return body(); }
+  if(IOS){ var old=activeRec; activeRec=null; listenCtl=null; if(old){ try{ old.onend=null; old.onresult=null; old.onerror=null; old.abort(); }catch(e){} } releaseAudio(); return body(); }
   return abortRec().then(function(){ stopAudio(); return new Promise(function(r){ setTimeout(r, 250); }); }).then(body);
   function body(){
     return new Promise(function(res){
@@ -240,7 +246,7 @@ function listenOnce(onInterim, opts){
       maxT=setTimeout(finish, MAX);
       startT=setTimeout(function(){ if(!heard){ err=err||'no-speech'; finish(); } }, START_WAIT);
       function start(){
-        var r=new SR(); rec=r; activeRec=r;
+        var r=newRec(); rec=r; activeRec=r; r.__retried=false;
         r.lang=S.settings.accent; r.interimResults=true; r.continuous=!IOS; r.maxAlternatives=3;
         var base=finals.slice();
         r.onstart=function(){ if(!ready){ ready=true; if(opts.onReady) opts.onReady(); } };
@@ -262,6 +268,7 @@ function listenOnce(onInterim, opts){
         };
         r.onend=function(){
           if(rec!==r) return;
+          if(IOS && !ready && !finished) return;   // sfârșitul întârziat al sesiunii trecute (același obiect pe iPhone)
           if(interim){ finals.push(interim); interim=''; }
           if(finished){ done(); return; }
           if(IOS){ finish(); return; }          // pe iPhone o repornire fără atingere nu mai primește microfonul
@@ -269,7 +276,12 @@ function listenOnce(onInterim, opts){
           if(restarts<8 && Date.now()-t0 < MAX-600){ restarts++; setTimeout(function(){ if(!finished){ try{ start(); }catch(x){ finish(); } } }, 120); }
           else finish();
         };
-        try{ r.start(); }catch(x){ err='start'; finish(); }
+        try{ r.start(); }
+        catch(x){
+          // pe iPhone sesiunea veche poate fi încă deschisă: o oprim și reîncercăm o dată
+          if(IOS && !r.__retried){ r.__retried=true; try{ r.abort(); }catch(y){} setTimeout(function(){ if(finished) return; try{ r.start(); }catch(z){ err='start-'+(z&&z.name||''); finish(); } }, 400); }
+          else { err='start-'+(x&&x.name||''); finish(); }
+        }
       }
       listenCtl={finish:finish};
       start();
