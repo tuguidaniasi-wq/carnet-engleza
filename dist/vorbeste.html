@@ -2250,16 +2250,15 @@ function micOn(){ return !!SR && S.settings.mic; }
 // - pe Android rezultatele finale se pot repeta cumulativ ("hello", "hello my name"); le unim fără dubluri.
 // - pornirea microfonului cât încă se aude vocea aplicației sau înainte ca sesiunea veche să se închidă eșuează.
 var activeRec=null, listenCtl=null;
-function abortRec(){
+var IS_IOS=/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+// Oprește imediat ascultarea veche. Totul rămâne sincron: pe iPhone, Safari pornește microfonul
+// doar dacă start() e chemat direct din apăsarea pe buton, fără nicio așteptare înainte.
+function killRec(){
   listenCtl=null;
-  return new Promise(function(res){
-    var r=activeRec; activeRec=null; if(!r) return res();
-    var t=setTimeout(res, 500);
-    r.onresult=null; r.onerror=null; r.onend=function(){ clearTimeout(t); res(); };
-    try{ r.abort(); }catch(e){ clearTimeout(t); res(); }
-  });
+  var r=activeRec; activeRec=null;
+  if(r){ r.onresult=null; r.onerror=null; r.onend=null; r.onstart=null; r.onspeechstart=null; try{ r.abort(); }catch(e){} }
 }
-function stopRec(){ abortRec(); }
+function stopRec(){ killRec(); }
 function joinFinals(list){
   var acc='';
   list.forEach(function(t){
@@ -2275,17 +2274,20 @@ function recError(err){
   return ({
     'no-speech':'Nu te-am auzit. Apasă și începe să vorbești după ce scrie Vorbește acum.',
     'audio-capture':'Microfonul nu funcționează sau e folosit de altă aplicație (apel, WhatsApp, înregistrare).',
-    'not-allowed':'Browserul nu are voie la microfon. Apasă pe lacătul de lângă adresă > Permisiuni > Microfon > Permite.',
-    'service-not-allowed':'Browserul nu are voie la microfon. Apasă pe lacătul de lângă adresă > Permisiuni > Microfon > Permite.',
+    'not-allowed': IS_IOS ? 'Safari nu are voie la microfon. Setări iPhone > Aplicații > Safari > Microfon > Permite, apoi reîncarcă pagina.' : 'Browserul nu are voie la microfon. Apasă pe lacătul de lângă adresă > Permisiuni > Microfon > Permite.',
+    'service-not-allowed': IS_IOS ? 'Pe iPhone recunoașterea vocală are nevoie de Dictare: Setări > General > Tastatură > Activează dictarea (și Siri pornit). Folosește Safari, nu Chrome.' : 'Browserul nu are voie la microfon. Apasă pe lacătul de lângă adresă > Permisiuni > Microfon > Permite.',
     'network':'Recunoașterea vocală are nevoie de internet. Verifică conexiunea.',
     'language-not-supported':'Limba engleză nu e instalată pentru recunoaștere. Încearcă accentul American din setări.'
   })[err] || 'Nu am auzit nimic. Mai încearcă.';
 }
+function recErrorHTML(err){ return esc(recError(err)) + (err ? ' <span style="opacity:.6">(cod: '+esc(err)+')</span>' : ''); }
 // ascultă o frază; onInterim(text) pentru afișare live, onReady() când microfonul chiar ascultă
 function listenOnce(onInterim, opts){
   opts=opts||{};
   var SILENCE=opts.silence||2000, MAX=opts.max||20000, START_WAIT=opts.startWait||9000;
-  return abortRec().then(function(){ stopAudio(); return new Promise(function(r){ setTimeout(r, 250); }); }).then(function(){
+  killRec(); stopAudio();
+  return (function(){
+    // executorul unui Promise rulează sincron, deci start() rămâne în aceeași apăsare pe buton
     return new Promise(function(res){
       if(!SR) return res({alts:[], err:'nesuportat'});
       var finals=[], interim='', lastAlts=[], err='', finished=false, resolved=false, heard=false, ready=false;
@@ -2341,12 +2343,12 @@ function listenOnce(onInterim, opts){
       listenCtl={finish:finish};
       start();
     });
-  });
+  })();
 }
 // ascultare continuă pentru vorbire liberă; repornește singură până la stop()
 function listenLong(onText){
   var finals='', interim='', stopped=false, r=null;
-  abortRec(); stopAudio();
+  killRec(); stopAudio();
   function start(){
     if(stopped || !SR) return;
     r=new SR(); activeRec=r; r.lang=S.settings.accent; r.interimResults=true; r.continuous=true;
@@ -2357,11 +2359,11 @@ function listenLong(onText){
       finals=joinFinals([base].concat(f)); interim=it.trim();
       onText((finals+' '+interim).trim());
     };
-    r.onerror=function(e){ if(e.error==='not-allowed'||e.error==='service-not-allowed'){ stopped=true; toast('Microfonul nu are permisiune.'); } };
-    r.onend=function(){ if(interim){ finals=(finals+' '+interim).trim(); interim=''; } if(!stopped) setTimeout(start, 120); };
+    r.onerror=function(e){ if(e.error==='not-allowed'||e.error==='service-not-allowed'||e.error==='audio-capture'){ stopped=true; toast(recError(e.error)); } };
+    r.onend=function(){ if(interim){ finals=joinFinals([finals, interim]); interim=''; } if(!stopped) setTimeout(start, 120); };
     try{ r.start(); }catch(e){}
   }
-  setTimeout(start, 300);
+  start();   // sincron, în aceeași apăsare (cerință Safari pe iPhone)
   return { stop:function(){ stopped=true; try{ r && r.stop(); }catch(e){} return (finals+' '+interim).trim(); } };
 }
 
@@ -2385,7 +2387,7 @@ function micBlock(host, target, cb, opts){
     listenOnce(function(t){ live.textContent=t; }, {onReady:function(){ live.textContent='Vorbește acum. Apasă din nou când ai terminat.'; }}).then(function(o){
       busy=false; btn.classList.remove('listening');
       if(!host.isConnected) return;
-      if(!o.alts.length){ live.textContent=recError(o.err); return; }
+      if(!o.alts.length){ live.innerHTML=recErrorHTML(o.err); return; }
       var r=bestCompare(target, o.alts);
       cb({score:r.score, r:r, alts:o.alts, think:think});
     });
