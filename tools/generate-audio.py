@@ -12,6 +12,10 @@ if not os.path.exists(os.path.join(mdir, 'voices.npz')):
     np.savez(os.path.join(mdir, 'voices.npz'), **{n: np.fromfile(os.path.join(mdir, n + '.bin'), dtype=np.float32).reshape(-1, 1, 256) for n in names})
 k =Kokoro(os.path.join(mdir, 'model.onnx'), os.path.join(mdir, 'voices.npz'))
 items = json.load(open(os.path.join(root, 'tools', 'texts.json')))
+# opțional: <shard> <total> pentru rulare în paralel
+if len(sys.argv) > 3:
+    sh, tot = int(sys.argv[2]), int(sys.argv[3])
+    items = [it for i, it in enumerate(items) if i % tot == sh]
 os.makedirs(os.path.join(root, 'audio'), exist_ok=True)
 for i, it in enumerate(items):
     dst = os.path.join(root, 'audio', it['key'] + '.mp3')
