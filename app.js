@@ -168,6 +168,9 @@ function speakTTS(text, rate){
 
 // ---------- voce: recunoaștere ----------
 var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+// iPhone/iPad (și iPad care se prezintă ca Mac): Safari pornește microfonul doar în același pas cu atingerea butonului
+// și nu suportă bine ascultarea continuă sau repornirea automată.
+var IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
 function micOn(){ return !!SR && S.settings.mic; }
 // De ce e mai complicat decât pare:
 // - în modul simplu (continuous=false) browserul se oprește la prima pauză; cine caută cuvintele pierde fraza.
@@ -202,7 +205,7 @@ function recError(err){
     'no-speech':'Nu te-am auzit. Apasă și începe să vorbești după ce scrie Vorbește acum.',
     'audio-capture':'Microfonul nu funcționează sau e folosit de altă aplicație (apel, WhatsApp, înregistrare).',
     'not-allowed':'Browserul nu are voie la microfon. Apasă pe lacătul de lângă adresă > Permisiuni > Microfon > Permite.',
-    'service-not-allowed':'Browserul nu are voie la microfon. Apasă pe lacătul de lângă adresă > Permisiuni > Microfon > Permite.',
+    'service-not-allowed': IOS ? (navigator.standalone ? 'Pe iPhone, microfonul nu merge din aplicația pusă pe ecranul principal. Deschide adresa direct în Safari.' : 'Pe iPhone pornește Dictarea: Configurări > General > Tastatură > Activează dictarea. Apoi reîncarcă pagina.') : 'Browserul nu are voie la microfon. Apasă pe lacătul de lângă adresă > Permisiuni > Microfon > Permite.',
     'network':'Recunoașterea vocală are nevoie de internet. Verifică conexiunea.',
     'language-not-supported':'Limba engleză nu e instalată pentru recunoaștere. Încearcă accentul American din setări.'
   })[err] || 'Nu am auzit nimic. Mai încearcă.';
@@ -211,7 +214,10 @@ function recError(err){
 function listenOnce(onInterim, opts){
   opts=opts||{};
   var SILENCE=opts.silence||2000, MAX=opts.max||20000, START_WAIT=opts.startWait||9000;
-  return abortRec().then(function(){ stopAudio(); return new Promise(function(r){ setTimeout(r, 250); }); }).then(function(){
+  // pe iPhone pornim imediat, în același pas cu atingerea; altfel Safari ignoră pornirea
+  if(IOS){ var old=activeRec; activeRec=null; listenCtl=null; if(old){ try{ old.onend=null; old.onresult=null; old.onerror=null; old.abort(); }catch(e){} } stopAudio(); return body(); }
+  return abortRec().then(function(){ stopAudio(); return new Promise(function(r){ setTimeout(r, 250); }); }).then(body);
+  function body(){
     return new Promise(function(res){
       if(!SR) return res({alts:[], err:'nesuportat'});
       var finals=[], interim='', lastAlts=[], err='', finished=false, resolved=false, heard=false, ready=false;
@@ -235,7 +241,7 @@ function listenOnce(onInterim, opts){
       startT=setTimeout(function(){ if(!heard){ err=err||'no-speech'; finish(); } }, START_WAIT);
       function start(){
         var r=new SR(); rec=r; activeRec=r;
-        r.lang=S.settings.accent; r.interimResults=true; r.continuous=true; r.maxAlternatives=3;
+        r.lang=S.settings.accent; r.interimResults=true; r.continuous=!IOS; r.maxAlternatives=3;
         var base=finals.slice();
         r.onstart=function(){ if(!ready){ ready=true; if(opts.onReady) opts.onReady(); } };
         r.onspeechstart=function(){ heardSomething(); };
@@ -258,6 +264,7 @@ function listenOnce(onInterim, opts){
           if(rec!==r) return;
           if(interim){ finals.push(interim); interim=''; }
           if(finished){ done(); return; }
+          if(IOS){ finish(); return; }          // pe iPhone o repornire fără atingere nu mai primește microfonul
           // s-a oprit singur (frecvent pe Android): repornim dacă mai e timp
           if(restarts<8 && Date.now()-t0 < MAX-600){ restarts++; setTimeout(function(){ if(!finished){ try{ start(); }catch(x){ finish(); } } }, 120); }
           else finish();
@@ -267,7 +274,7 @@ function listenOnce(onInterim, opts){
       listenCtl={finish:finish};
       start();
     });
-  });
+  }
 }
 // ascultare continuă pentru vorbire liberă; repornește singură până la stop()
 function listenLong(onText){
@@ -287,7 +294,7 @@ function listenLong(onText){
     r.onend=function(){ if(interim){ finals=(finals+' '+interim).trim(); interim=''; } if(!stopped) setTimeout(start, 120); };
     try{ r.start(); }catch(e){}
   }
-  setTimeout(start, 300);
+  if(IOS) start(); else setTimeout(start, 300);
   return { stop:function(){ stopped=true; try{ r && r.stop(); }catch(e){} return (finals+' '+interim).trim(); } };
 }
 
