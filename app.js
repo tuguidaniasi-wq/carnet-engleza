@@ -24,14 +24,17 @@ var ICON = {
 var KEY = 'vorbeste.v1';
 var DEFAULTS = {
   v:1,
-  settings:{ accent:'en-GB', rate:1, newPerDay:5, mic:true, voice:'', topics:{zi:true,calatorii:true,medical:true}, theme:'auto' },
+  settings:{ accent:'en-GB', rate:1, newPerDay:5, verbNew:4, mic:true, voice:'', topics:{zi:true,calatorii:true,medical:true}, theme:'auto' },
   cards:{},        // id -> {ivl, due, reps, lapses, last}
   focusUnit:'',
   unitRuns:{},     // unit id -> nr. sesiuni făcute pe unitate
   days:{},         // 'YYYY-MM-DD' -> {sec, newN, rev, avg, wpm, feel}
   fluency:[],      // [{d, wpm:[a,b,c], words:[..]}]
   sessions:0,
-  onboarded:false
+  onboarded:false,
+  verbs:{},       // verb -> {ivl, due, reps, lapses, last}
+  vfam:{},        // familii de verbe deja prezentate
+  vgame:{}        // recorduri la jocurile cu verbe
 };
 var S = load();
 function load(){
@@ -757,11 +760,19 @@ function importData(text){
   Object.keys(o.days||{}).forEach(function(k){ var a=S.days[k], b=o.days[k]; if(!a || b.sec>a.sec) S.days[k]=b; });
   Object.keys(o.unitRuns||{}).forEach(function(k){ S.unitRuns[k]=Math.max(S.unitRuns[k]||0, o.unitRuns[k]); });
   var seen={}; S.fluency=S.fluency.concat(o.fluency||[]).filter(function(f){ var k=f.d+'|'+f.wpm.join(','); if(seen[k]) return false; seen[k]=1; return true; }).sort(function(a,b){return a.d-b.d;});
+  Object.keys(o.verbs||{}).forEach(function(id){ var a=S.verbs[id], b=o.verbs[id]; if(!a || (b.reps>a.reps) || (b.last>a.last)) S.verbs[id]=b; });
+  Object.keys(o.vfam||{}).forEach(function(k){ S.vfam[k]=1; });
+  Object.keys(o.vgame||{}).forEach(function(k){ S.vgame[k]=Math.max(S.vgame[k]||0, o.vgame[k]); });
   S.sessions=Math.max(S.sessions, o.sessions||0); S.onboarded=true;
   save(); toast('Progres combinat cu succes.'); go('progres');
 }
 
 // ---------- pornire ----------
 buildCourse(); applyTheme(); updateChips(); go('azi');
-window.__vorbeste={listenOnce:listenOnce, joinFinals:joinFinals, compare:compare, norm:norm, S:function(){return S;}, units:function(){return UNITS;}};
+window.__vorbeste={listenOnce:listenOnce, joinFinals:joinFinals, compare:compare, norm:norm, S:function(){return S;}, units:function(){return UNITS;},
+  // pentru modulele încărcate după app.js (verbe.js)
+  api:{ S:function(){return S;}, save:save, go:go, VIEWS:VIEWS, esc:esc, $:$, $$:$$, shuffle:shuffle, today:today, dayKey:dayKey, toast:toast, ICON:ICON,
+    nextIvl:nextIvl, speak:speak, stopAudio:stopAudio, micOn:micOn, micBlock:micBlock, stopRec:stopRec, diffHTML:diffHTML, scoreHTML:scoreHTML,
+    streak:streak, updateChips:updateChips, view:function(){return VIEW;} }};
+if(window.__vorbesteModules) window.__vorbesteModules.forEach(function(f){ f(); });
 })();
